@@ -1,7 +1,7 @@
 import os
 import sys
 import logging
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Header, Request
 from dotenv import load_dotenv
 
 # Add parent directory to path for shared imports
@@ -53,10 +53,54 @@ except Exception as e:
     raise
 
 
+async def verify_pubsub_auth(authorization: str | None) -> None:
+    """
+    Verify Pub/Sub push authentication (Cloud Run only)
+
+    Raises HTTPException if authentication is required and fails
+    """
+    # Skip auth in local development
+    if os.getenv("ENABLE_PUBSUB_AUTH", "false").lower() != "true":
+        return
+
+    if not authorization:
+        raise HTTPException(status_code=401, detail="Missing Authorization header")
+
+    try:
+        from google.auth.transport import requests as google_requests
+        from google.oauth2 import id_token
+
+        # Extract Bearer token
+        token = authorization.replace("Bearer ", "")
+
+        # Verify Google-signed JWT
+        claim = id_token.verify_oauth2_token(
+            token,
+            google_requests.Request(),
+            audience=os.getenv("CLOUD_RUN_SERVICE_URL")
+        )
+
+        # Verify service account email (optional)
+        expected_sa = os.getenv("PUBSUB_SERVICE_ACCOUNT_EMAIL")
+        if expected_sa and claim.get("email") != expected_sa:
+            raise HTTPException(status_code=403, detail="Invalid service account")
+
+        logger.info(f"Auth verified: {claim.get('email')}")
+
+    except Exception as e:
+        logger.error(f"Auth verification failed: {e}")
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+
 @app.post("/pubsub")
-async def pubsub(payload: dict):
+async def pubsub(
+    payload: dict,
+    authorization: str | None = Header(None, alias="Authorization")
+):
     """
     Process review event and generate draft reply
+
+    Security: In production (ENABLE_PUBSUB_AUTH=true), requires valid JWT from Pub/Sub
 
     A-MVP: Simplified to accept direct JSON payload
     Expected format:
@@ -67,6 +111,8 @@ async def pubsub(payload: dict):
         "review_text": "string"
     }
     """
+    # Verify authentication (Cloud Run only)
+    await verify_pubsub_auth(authorization)
     try:
         # Extract review information
         review_id = str(payload.get("review_id"))
