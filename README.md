@@ -2,10 +2,12 @@
 
 Google Business Profileの新着レビューに対する英語返信下書き自動生成・承認システム
 
-## Quick Start（ローカル開発）
+**✅ Production-Ready**: 冪等性・増分取得・認証機能を実装済み
 
-**5分で起動する手順**: [QUICKSTART.md](QUICKSTART.md)
+## Quick Start
 
+**ローカル開発（5分）**: [QUICKSTART.md](QUICKSTART.md)
+**本番デプロイ**: [PRODUCTION_READY.md](PRODUCTION_READY.md)
 **詳細セットアップ**: [LOCAL_SETUP.md](LOCAL_SETUP.md)
 
 ```bash
@@ -25,8 +27,9 @@ firebase emulators:start --only firestore
 1. **レビュー受信**: Pub/Sub経由で新着レビューを受信
 2. **下書き生成**: RAG（類似例検索）+ GPTで返信下書きを自動生成
 3. **管理UI**: レビュー一覧・詳細・編集・承認・却下
-4. **冪等性保証**: 重複投稿防止
-5. **監査ログ**: 全操作を記録
+4. **✅ 冪等性保証**: PROCESSING ステータスで重複防止（本番対応）
+5. **✅ 増分取得**: last_seen_updateTime で差分同期（API制限回避）
+6. **✅ 認証**: Pub/Sub push endpoint に JWT 検証（セキュリティ強化）
 
 ### 返信生成要件
 
