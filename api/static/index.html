@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <title>GBP Review Draft Admin</title>
+  <style>
+    body { font-family: sans-serif; display:flex; gap:16px; padding:16px; margin:0; }
+    .col { width: 45%; }
+    textarea { width:100%; height:220px; font-family: inherit; padding:8px; box-sizing: border-box; }
+    .row { border:1px solid #ddd; padding:8px; margin:8px 0; cursor:pointer; border-radius:4px; }
+    .row:hover { background: #f5f5f5; }
+    .row.selected { border-color: #1a73e8; background: #e8f0fe; }
+    .bad { color:#d32f2f; font-weight: bold; }
+    button { padding:8px 16px; margin-right:8px; cursor:pointer; border:none; border-radius:4px; background:#1a73e8; color:white; }
+    button:hover { background:#1557b0; }
+    button.secondary { background:#666; }
+    button.secondary:hover { background:#444; }
+    button.danger { background:#d32f2f; }
+    button.danger:hover { background:#b71c1c; }
+    h2 { margin-top:0; }
+    h3 { margin-bottom:8px; }
+    .status { display: inline-block; padding:4px 8px; border-radius:4px; font-size:12px; margin-left:8px; }
+    .status.DRAFT { background:#fff3cd; color:#856404; }
+    .status.FAILED { background:#f8d7da; color:#721c24; }
+    .status.REJECTED { background:#e2e3e5; color:#383d41; }
+    .stars { color:#f57c00; }
+    select { padding:6px; margin-right:8px; }
+    .info { color:#666; font-size:14px; margin:4px 0; }
+    .detail-content { border:1px solid #ddd; padding:12px; border-radius:4px; background:#f9f9f9; white-space:pre-wrap; margin:8px 0; }
+  </style>
+</head>
+<body>
+  <div class="col">
+    <h2>Reviews</h2>
+    <div>
+      Status:
+      <select id="status">
+        <option value="">(all)</option>
+        <option value="DRAFT">DRAFT</option>
+        <option value="FAILED">FAILED</option>
+        <option value="REJECTED">REJECTED</option>
+      </select>
+      Rating:
+      <select id="rating">
+        <option value="">(all)</option>
+        <option value="5">5</option>
+        <option value="4">4</option>
+        <option value="3">3</option>
+        <option value="2">2</option>
+        <option value="1">1</option>
+      </select>
+      <button onclick="loadList()">Reload</button>
+    </div>
+    <div id="list"></div>
+  </div>
+
+  <div class="col">
+    <h2>Detail</h2>
+    <div id="detail">Click a review from the list to view details</div>
+
+    <h3>Draft (edit)</h3>
+    <div class="info">Word count: <span id="wc">0</span> <span id="wcwarn"></span></div>
+    <div class="bad" id="emojibad"></div>
+    <textarea id="draft" oninput="validateDraft()" placeholder="Select a review to edit draft..."></textarea>
+    <div style="margin-top:12px;">
+      <button onclick="saveDraft()">Save Draft</button>
+      <button class="danger" onclick="reject()">Reject</button>
+      <button class="secondary" onclick="retry()">Retry</button>
+    </div>
+  </div>
+
+<script>
+let currentId = null;
+
+function hasEmoji(s){
+  return /[\u{1F300}-\u{1FAFF}]/u.test(s);
+}
+
+function wordCount(s){
+  return s.trim().split(/\s+/).filter(Boolean).length;
+}
+
+async function loadList(){
+  const status = document.getElementById('status').value;
+  const rating = document.getElementById('rating').value;
+  const qs = new URLSearchParams();
+  if(status) qs.set("status", status);
+  if(rating) qs.set("rating", rating);
+
+  try {
+    const res = await fetch(`/admin/reviews?${qs.toString()}`);
+    if(!res.ok) throw new Error(await res.text());
+    const items = await res.json();
+    const list = document.getElementById('list');
+    list.innerHTML = "";
+
+    if(items.length === 0) {
+      list.innerHTML = '<div style="padding:20px;color:#999;">No reviews found</div>';
+      return;
+    }
+
+    items.forEach(it=>{
+      const div = document.createElement('div');
+      div.className = "row";
+      if(currentId === it.review_id) div.classList.add('selected');
+
+      const st = it.draft ? it.draft.status : "(no draft)";
+      const stars = '★'.repeat(it.rating) + '☆'.repeat(5 - it.rating);
+
+      div.innerHTML = `
+        <div><b>${it.review_id}</b> <span class="stars">${stars}</span> <span class="status ${st}">${st}</span></div>
+        <div style="margin-top:4px;color:#666;font-size:14px;">${(it.review_text||"").slice(0,100)}${it.review_text?.length > 100 ? '...' : ''}</div>
+      `;
+      div.onclick = ()=>loadDetail(it.review_id);
+      list.appendChild(div);
+    });
+  } catch(e) {
+    alert('Error loading reviews: ' + e.message);
+  }
+}
+
+async function loadDetail(id){
+  currentId = id;
+  loadList(); // refresh to update selected state
+
+  try {
+    const res = await fetch(`/admin/reviews/${id}`);
+    if(!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    const r = data.review;
+    const d = data.draft;
+
+    const stars = '★'.repeat(r.rating) + '☆'.repeat(5 - r.rating);
+
+    document.getElementById('detail').innerHTML = `
+      <div><b>${r.review_id}</b></div>
+      <div class="info"><span class="stars">${stars}</span> Rating: ${r.rating}/5</div>
+      <div class="info">Date: ${r.date || 'N/A'}</div>
+      <h4 style="margin-top:12px;">Review Text:</h4>
+      <div class="detail-content">${r.review_text||""}</div>
+      ${d ? `
+        <h4>Draft Status: <span class="status ${d.status}">${d.status}</span></h4>
+        ${d.error_message ? `<div class="bad">Error: ${d.error_message}</div>` : ''}
+        <div class="detail-content">${d.draft_text||""}</div>
+        <div class="info">Method: ${d.method || 'N/A'} | Retrieved examples: ${d.retrieved_example_ids?.join(', ') || 'N/A'}</div>
+      ` : '<div class="info">No draft available</div>'}
+    `;
+
+    document.getElementById('draft').value = d ? (d.draft_text || "") : "";
+    validateDraft();
+  } catch(e) {
+    alert('Error loading detail: ' + e.message);
+  }
+}
+
+function validateDraft(){
+  const s = document.getElementById('draft').value;
+  const wc = wordCount(s);
+  document.getElementById('wc').textContent = wc;
+  const warn = document.getElementById('wcwarn');
+  warn.textContent = (wc<120 || wc>220) ? " (recommended: 120-220 words)" : "";
+  warn.className = (wc<120 || wc>220) ? "bad" : "";
+
+  const e = document.getElementById('emojibad');
+  e.textContent = hasEmoji(s) ? "Emojis are not allowed." : "";
+}
+
+async function saveDraft(){
+  if(!currentId) return alert("Please select a review first");
+  const s = document.getElementById('draft').value;
+  if(hasEmoji(s)) return alert("Emojis are not allowed.");
+  const wc = wordCount(s);
+  if(wc<120 || wc>220) {
+    if(!confirm(`Word count is ${wc} (recommended: 120-220). Save anyway?`)) return;
+  }
+
+  try {
+    const res = await fetch(`/admin/reviews/${currentId}/save-draft`, {
+      method:"POST",
+      headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({draft_text:s})
+    });
+    if(!res.ok) throw new Error(await res.text());
+    alert("Draft saved");
+    loadDetail(currentId);
+    loadList();
+  } catch(e) {
+    alert('Error saving draft: ' + e.message);
+  }
+}
+
+async function reject(){
+  if(!currentId) return alert("Please select a review first");
+  if(!confirm('Are you sure you want to reject this draft?')) return;
+
+  try {
+    const res = await fetch(`/admin/reviews/${currentId}/reject`, {method:"POST"});
+    if(!res.ok) throw new Error(await res.text());
+    alert("Draft rejected");
+    loadDetail(currentId);
+    loadList();
+  } catch(e) {
+    alert('Error rejecting: ' + e.message);
+  }
+}
+
+async function retry(){
+  if(!currentId) return alert("Please select a review first");
+
+  try {
+    const res = await fetch(`/admin/reviews/${currentId}/retry`, {method:"POST"});
+    if(!res.ok) throw new Error(await res.text());
+    alert("Draft marked for retry (status reset to DRAFT)");
+    loadDetail(currentId);
+    loadList();
+  } catch(e) {
+    alert('Error retrying: ' + e.message);
+  }
+}
+
+// Load on page load
+loadList();
+</script>
+</body>
+</html>
