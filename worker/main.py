@@ -97,32 +97,71 @@ async def pubsub(payload: dict):
         fs.save_review_if_absent(review)
         logger.info(f"Saved review {review_id}")
 
-        # Check if draft already exists (avoid overwriting human edits)
+        # 2) Check if draft already exists (idempotency)
         existing_draft = fs.get_draft(review_id)
-        if existing_draft and existing_draft.get("status") == "DRAFT":
-            logger.info(f"Draft already exists for {review_id}, skipping generation")
-            return {
-                "ok": True,
-                "review_id": review_id,
-                "skipped": True,
-                "reason": "draft already exists"
-            }
+        if existing_draft:
+            status = existing_draft.get("status")
 
-        # 2) Generate draft reply
-        draft_text, retrieved_ids = generator.generate(review_text, rating)
-        logger.info(f"Generated draft for {review_id}, retrieved examples: {retrieved_ids}")
+            # If DRAFT/REJECTED/FAILED already exists, return idempotent response
+            if status in ["DRAFT", "REJECTED"]:
+                logger.info(f"Draft already exists with status={status}, returning idempotent response")
+                return {
+                    "ok": True,
+                    "review_id": review_id,
+                    "skipped": True,
+                    "reason": f"draft already exists with status={status}"
+                }
 
-        # 3) Save draft to Firestore
+            # If PROCESSING, another worker is handling it
+            if status == "PROCESSING":
+                logger.info(f"Draft is PROCESSING by another worker, skipping")
+                return {
+                    "ok": True,
+                    "review_id": review_id,
+                    "skipped": True,
+                    "reason": "draft is being processed by another worker"
+                }
+
+            # If FAILED, allow retry (fall through to generation)
+            logger.info(f"Draft status is FAILED, retrying generation")
+
+        # 3) Set status to PROCESSING (lock for this worker)
+        processing_draft = ReplyDraft(
+            review_id=review_id,
+            draft_text="",
+            method="rag_hybrid",
+            retrieved_example_ids=[],
+            status=DraftStatus.PROCESSING,
+            retry_count=existing_draft.get("retry_count", 0) if existing_draft else 0,
+        )
+        fs.upsert_draft(processing_draft)
+        logger.info(f"Set draft status to PROCESSING for {review_id}")
+
+        # 4) Generate draft reply
+        try:
+            draft_text, retrieved_ids = generator.generate(review_text, rating)
+            logger.info(f"Generated draft for {review_id}, retrieved examples: {retrieved_ids}")
+        except Exception as gen_error:
+            logger.error(f"Generation failed for {review_id}: {gen_error}")
+            # Update status to FAILED
+            fs.set_draft_status(
+                review_id,
+                DraftStatus.FAILED,
+                error_message=str(gen_error)
+            )
+            raise
+
+        # 5) Save draft to Firestore with DRAFT status
         draft = ReplyDraft(
             review_id=review_id,
             draft_text=draft_text,
             method="rag_hybrid",
             retrieved_example_ids=retrieved_ids,
             status=DraftStatus.DRAFT,
-            retry_count=0,
+            retry_count=processing_draft.retry_count,
         )
         fs.upsert_draft(draft)
-        logger.info(f"Saved draft for {review_id}")
+        logger.info(f"Saved draft with DRAFT status for {review_id}")
 
         return {
             "ok": True,

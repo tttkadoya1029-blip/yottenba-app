@@ -20,6 +20,7 @@
     h2 { margin-top:0; }
     h3 { margin-bottom:8px; }
     .status { display: inline-block; padding:4px 8px; border-radius:4px; font-size:12px; margin-left:8px; }
+    .status.PROCESSING { background:#d1ecf1; color:#0c5460; }
     .status.DRAFT { background:#fff3cd; color:#856404; }
     .status.FAILED { background:#f8d7da; color:#721c24; }
     .status.REJECTED { background:#e2e3e5; color:#383d41; }
@@ -36,6 +37,7 @@
       Status:
       <select id="status">
         <option value="">(all)</option>
+        <option value="PROCESSING">PROCESSING</option>
         <option value="DRAFT">DRAFT</option>
         <option value="FAILED">FAILED</option>
         <option value="REJECTED">REJECTED</option>

@@ -4,9 +4,10 @@ from datetime import datetime
 from typing import Optional, List, Dict, Any
 
 class DraftStatus(str, Enum):
-    DRAFT = "DRAFT"
-    REJECTED = "REJECTED"
-    FAILED = "FAILED"
+    PROCESSING = "PROCESSING"  # Generation in progress
+    DRAFT = "DRAFT"            # Ready for review
+    REJECTED = "REJECTED"      # Human rejected
+    FAILED = "FAILED"          # Generation failed
 
 @dataclass
 class Review:
@@ -18,6 +19,11 @@ class Review:
     language: str
     raw_json: Dict[str, Any]
     created_at: Optional[str] = None
+
+    @property
+    def unique_key(self) -> str:
+        """Unique key for idempotency: location_id + review_id"""
+        return f"{self.location_id}:{self.review_id}"
 
     def to_dict(self) -> Dict[str, Any]:
         return {
